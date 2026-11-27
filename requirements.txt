@@ -4,4 +4,3 @@ uvicorn
 pillow
 torch
 ultralytics
-requests
