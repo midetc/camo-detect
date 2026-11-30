@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from ultralytics import SAM, YOLO
 
@@ -18,6 +19,12 @@ SURE = 0.5
 inference_lock = threading.Lock()
 
 app = FastAPI(title="Camo Detect")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:8011"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 yolo = YOLO(str(YOLO_PATH))
 sam = SAM(str(SAM_PATH))
 
