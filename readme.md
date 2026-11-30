@@ -6,7 +6,7 @@ Two programs. The detector scores one side-view photo. The page draws the JSON a
 
 The checkpoint was trained on COD10K, CAMO, and MHCD. The frames are side views. NC4K was held out as test. Validation at epoch 50, image size 640: precision 0.76, recall 0.57, mAP50 0.64, mAP50-95 0.46.
 
-`view/app.py` posts the photo to the detector and paints the reply. Red inside a box is background the mask rejected. Yellow is a camouflaged target. Blue is a camouflaged vehicle. Green is a manual box. Six frames are included. Forest, snow, and scrap are the silent cases and are not in this folder.
+`view/app.py` posts the photo to the detector and paints the reply. The detector always uses image size 640. A light red wash is the part of the box that is not the object. The box outline is red. Gold is a camouflaged target, blue is a camouflaged vehicle. Each example shows the original frame beside that drawing.
 
 `main.py` only starts the two processes.
 

@@ -29,8 +29,10 @@ def cards() -> str:
     parts = []
     for _group, name, title in EXAMPLES:
         parts.append(
-            f'<figure><img src="/examples/{name}" alt="{title}">'
-            f"<figcaption>{title}</figcaption>"
+            f'<figure><div class="pair">'
+            f'<img src="/examples/{name}" alt="{title}">'
+            f'<img src="/examples/{name}/result" alt="{title} result">'
+            f"</div><figcaption>{title}</figcaption>"
             f'<button type="button" data-example="{name}">Use this frame</button></figure>'
         )
     return "".join(parts)
@@ -47,23 +49,23 @@ def load_font(size: int):
         return ImageFont.load_default()
 
 
-def class_colors(name: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+def object_color(name: str) -> tuple[int, int, int]:
     if name == "camouflaged_target":
-        return (168, 112, 16), (255, 214, 80)
+        return (214, 170, 48)
     if name == "camouflaged_vehicle":
-        return (29, 78, 137), (90, 150, 210)
-    return (36, 122, 72), (120, 196, 140)
+        return (46, 150, 214)
+    return (46, 168, 96)
 
 
 def paint(raw: bytes, report: dict) -> str:
     image = Image.open(io.BytesIO(raw)).convert("RGB")
     objects = report.get("objects") or []
     if objects:
-        red = image.copy()
-        pen = ImageDraw.Draw(red)
+        wash = image.copy()
+        pen = ImageDraw.Draw(wash)
         for obj in objects:
-            pen.rectangle(obj["bbox_xyxy"], fill=(176, 48, 48))
-        image = Image.blend(image, red, 0.45)
+            pen.rectangle(obj["bbox_xyxy"], fill=(255, 176, 168))
+        image = Image.blend(image, wash, 0.45)
     layer = image.copy()
     pen = ImageDraw.Draw(layer)
     drawn = False
@@ -71,26 +73,26 @@ def paint(raw: bytes, report: dict) -> str:
         polygon = obj.get("mask_polygon") or []
         if len(polygon) < 3:
             continue
-        _outline, fill = class_colors(obj["class"])
-        pen.polygon([tuple(point) for point in polygon], fill=fill)
+        pen.polygon([tuple(point) for point in polygon], fill=object_color(obj["class"]))
         drawn = True
     if drawn:
-        image = Image.blend(image, layer, 0.35)
+        image = Image.blend(image, layer, 0.4)
     pen = ImageDraw.Draw(image)
     label_font = load_font(16)
     for obj in objects:
-        outline, _fill = class_colors(obj["class"])
-        pen.rectangle(obj["bbox_xyxy"], outline=outline, width=3)
+        color = object_color(obj["class"])
+        pen.rectangle(obj["bbox_xyxy"], outline=(220, 48, 48), width=3)
         polygon = obj.get("mask_polygon") or []
         if len(polygon) >= 3:
             closed = [tuple(point) for point in polygon] + [tuple(polygon[0])]
-            pen.line(closed, fill=outline, width=2)
+            pen.line(closed, fill=color, width=2)
         if "confidence" in obj:
             label = f"{obj['class']} {obj['confidence']:.2f}"
         else:
             label = obj["class"]
-        x1, y1, _x2, _y2 = obj["bbox_xyxy"]
-        pen.text((x1 + 4, max(28, y1 - 18)), label, fill=outline, font=label_font)
+        x1, y1, _x2, y2 = obj["bbox_xyxy"]
+        label_y = y1 - 18 if y1 >= 36 else min(y2 - 20, y1 + 6)
+        pen.text((x1 + 4, label_y), label, fill=(180, 24, 24), font=label_font)
     banner = report.get("decision", "")
     banner_font = load_font(18)
     box = pen.textbbox((10, 8), banner, font=banner_font)
@@ -128,6 +130,7 @@ def ask(url: str, raw: bytes, data: dict | None = None, params: dict | None = No
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail=response.text[:400])
     report = response.json()
+    report["original"] = base64.b64encode(raw).decode("ascii")
     report["image"] = paint(raw, report)
     return report
 
@@ -137,14 +140,29 @@ def index():
     return page()
 
 
-@app.get("/examples/{name}")
-def example_file(name: str):
+MARKED: dict[str, bytes] = {}
+
+
+def example_bytes(name: str) -> bytes:
     if name not in ALLOWED:
         raise HTTPException(status_code=404, detail="Unknown example")
     path = EXAMPLES_DIR / name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Example file is missing")
-    return Response(content=path.read_bytes(), media_type="image/jpeg")
+    return path.read_bytes()
+
+
+@app.get("/examples/{name}")
+def example_file(name: str):
+    return Response(content=example_bytes(name), media_type="image/jpeg")
+
+
+@app.get("/examples/{name}/result")
+def example_result(name: str):
+    if name not in MARKED:
+        report = ask(f"{API}/analyze", example_bytes(name), params={"conf": 0.25})
+        MARKED[name] = base64.b64decode(report["image"])
+    return Response(content=MARKED[name], media_type="image/jpeg")
 
 
 @app.get("/model")
@@ -163,10 +181,9 @@ async def draw(
     file: UploadFile | None = File(default=None),
     example: str | None = Form(default=None),
     conf: float = Form(default=0.25),
-    imgsz: int = Form(default=640),
 ):
     raw = source_bytes(file, example)
-    return ask(f"{API}/analyze", raw, params={"conf": conf, "imgsz": imgsz})
+    return ask(f"{API}/analyze", raw, params={"conf": conf})
 
 
 @app.post("/manual")
