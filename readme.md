@@ -16,4 +16,4 @@ uv run python main.py
 
 The page is http://127.0.0.1:8011/ . The model card is http://127.0.0.1:8000/health .
 
-Weight files stay in `api/weights` and are not committed: `yolo26s_5k.pt` and `sam2.1_s.pt`.
+Both weight files are in the repository, so a local clone can run without a download. `api/weights/yolo26s_5k.pt` is the trained YOLO26s. `api/weights/sam2.1_s.pt` is the public SAM 2.1 small checkpoint. There is no hosted demo: the two models are meant to run on the machine that cloned the project.
