@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 YOLO_PATH = ROOT / "api" / "weights" / "yolo26s_5k.pt"
 SAM_PATH = ROOT / "api" / "weights" / "sam2.1_s.pt"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+IMAGE_SIZE = 640
 SURE = 0.5
 inference_lock = threading.Lock()
 
@@ -55,11 +56,11 @@ def clip_box(box, width: int, height: int) -> list[int] | None:
     return [left, top, right, bottom]
 
 
-def detect(image: Image.Image, conf: float, imgsz: int) -> list[dict]:
+def detect(image: Image.Image, conf: float) -> list[dict]:
     result = yolo.predict(
         source=image,
         conf=conf,
-        imgsz=imgsz,
+        imgsz=IMAGE_SIZE,
         device=DEVICE,
         agnostic_nms=True,
         verbose=False,
@@ -81,7 +82,33 @@ def detect(image: Image.Image, conf: float, imgsz: int) -> list[dict]:
             }
         )
     objects.sort(key=lambda item: item["confidence"], reverse=True)
-    return objects[:20]
+    return drop_inner_boxes(objects)[:20]
+
+
+def box_area(box: list[int]) -> int:
+    return max(0, box[2] - box[0]) * max(0, box[3] - box[1])
+
+
+def inside_ratio(inner: list[int], outer: list[int]) -> float:
+    left = max(inner[0], outer[0])
+    top = max(inner[1], outer[1])
+    right = min(inner[2], outer[2])
+    bottom = min(inner[3], outer[3])
+    shared = max(0, right - left) * max(0, bottom - top)
+    area = box_area(inner)
+    if area == 0:
+        return 0.0
+    return shared / area
+
+
+def drop_inner_boxes(objects: list[dict]) -> list[dict]:
+    kept = []
+    for item in objects:
+        box = item["bbox_xyxy"]
+        if any(inside_ratio(box, earlier["bbox_xyxy"]) >= 0.6 for earlier in kept):
+            continue
+        kept.append(item)
+    return kept
 
 
 def simplify(mask: np.ndarray) -> list[list[int]]:
@@ -100,7 +127,7 @@ def simplify(mask: np.ndarray) -> list[list[int]]:
     length = cv2.arcLength(contour, True)
     if length <= 0:
         return []
-    simplified = cv2.approxPolyDP(contour, 0.005 * length, True).reshape(-1, 2)
+    simplified = cv2.approxPolyDP(contour, 0.001 * length, True).reshape(-1, 2)
     points = [[int(point[0]), int(point[1])] for point in simplified]
     return points if len(points) >= 3 else []
 
@@ -139,13 +166,13 @@ def decision_for(objects: list[dict], manual: bool) -> str:
     return "almost seen"
 
 
-def report(image: Image.Image, objects: list[dict], conf: float, imgsz: int, manual: bool = False) -> dict:
+def report(image: Image.Image, objects: list[dict], conf: float, manual: bool = False) -> dict:
     width, height = image.size
     payload = {
         "width": width,
         "height": height,
         "conf_threshold": conf,
-        "imgsz": imgsz,
+        "imgsz": IMAGE_SIZE,
         "decision": decision_for(objects, manual),
         "count": len(objects),
         "objects": objects,
@@ -177,13 +204,12 @@ def health():
 async def analyze(
     file: UploadFile = File(...),
     conf: float = Query(0.25, ge=0.01, le=0.99),
-    imgsz: int = Query(640, ge=320, le=1600),
 ):
     image = open_image(await file.read())
     with inference_lock:
-        objects = detect(image, conf, imgsz)
+        objects = detect(image, conf)
         add_contours(image, objects)
-    return report(image, objects, conf, imgsz)
+    return report(image, objects, conf)
 
 
 @app.post("/segment")
@@ -203,4 +229,4 @@ async def segment(
     item = {"class": "manual box", "manual": True, "bbox_xyxy": xyxy}
     with inference_lock:
         add_contours(image, [item])
-    return report(image, [item], conf=0.0, imgsz=0, manual=True)
+    return report(image, [item], conf=0.0, manual=True)
