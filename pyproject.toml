@@ -8,3 +8,9 @@ dependencies = [
     "ultralytics>=8.4.218",
     "uvicorn>=0.54.0",
 ]
+
+[dependency-groups]
+dev = [
+    "black>=26.10.1",
+    "flake8>=7.5.0",
+]

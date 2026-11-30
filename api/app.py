@@ -66,7 +66,12 @@ def pack(image: Image.Image, objects: list[dict], conf: float, word: str) -> dic
 
 @app.get("/")
 def root():
-    return {"service": "detector", "health": "/health", "analyze": "/analyze", "segment": "/segment"}
+    return {
+        "service": "detector",
+        "health": "/health",
+        "analyze": "/analyze",
+        "segment": "/segment",
+    }
 
 
 @app.get("/health")
@@ -81,7 +86,9 @@ def health():
 
 
 @app.post("/analyze")
-async def analyze(file: UploadFile = File(...), conf: float = Query(0.25, ge=0.01, le=0.99)):
+async def analyze(
+    file: UploadFile = File(...), conf: float = Query(0.25, ge=0.01, le=0.99)
+):
     image = read_image(await file.read())
     with one_at_a_time:
         objects = find_boxes(detector, image, conf, DEVICE)

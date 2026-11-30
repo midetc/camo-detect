@@ -66,11 +66,13 @@ def find_boxes(model: YOLO, image: Image.Image, conf: float, device: str) -> lis
         xyxy = clip_box([round(float(value)) for value in box.xyxy[0]], width, height)
         if xyxy is None:
             continue
-        objects.append({
-            "class": result.names[int(box.cls[0])],
-            "confidence": round(float(box.conf[0]), 4),
-            "bbox_xyxy": xyxy,
-        })
+        objects.append(
+            {
+                "class": result.names[int(box.cls[0])],
+                "confidence": round(float(box.conf[0]), 4),
+                "bbox_xyxy": xyxy,
+            }
+        )
     objects.sort(key=lambda item: item["confidence"], reverse=True)
     return drop_nested(objects)[:20]
 

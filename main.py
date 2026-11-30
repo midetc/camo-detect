@@ -16,10 +16,28 @@ def stop(processes):
 def main():
     processes = [
         subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "api.app:app", "--host", "127.0.0.1", "--port", "8000"]
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "api.app:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8000",
+            ]
         ),
         subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "view.app:app", "--host", "127.0.0.1", "--port", "8011"]
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "view.app:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8011",
+            ]
         ),
     ]
     print("Loading the detector. The first start reads both weight files.")
