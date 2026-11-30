@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Camo Detect</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="frame">
+<main>
+  <a href="/">Back</a>
+  <h1 id="title">Frame</h1>
+  <div class="shots">
+    <figure>
+      <div class="stage">
+        <img id="clean" alt="Original">
+        <canvas id="pad" hidden></canvas>
+      </div>
+      <figcaption>Original</figcaption>
+    </figure>
+    <figure>
+      <canvas id="photo" class="shot"></canvas>
+      <figcaption>Result</figcaption>
+    </figure>
+  </div>
+  <div id="bar" class="bar"><i></i></div>
+  <p id="state" class="count">Working</p>
+  <section class="below">
+    <div id="facts"></div>
+    <div class="swatches">
+      <span class="swatch"><i style="background:#ffb0a8"></i>in the box, not the object</span>
+      <span class="swatch"><i style="background:#dc3030"></i>box</span>
+      <span class="swatch"><i style="background:#d6aa30"></i>target</span>
+      <span class="swatch"><i style="background:#2e96d6"></i>vehicle</span>
+    </div>
+    <div id="tools">
+      <button type="button" id="manual-toggle">Manual box</button>
+      <button type="button" id="confirm" hidden>Confirm</button>
+    </div>
+    <p id="manual" class="count" hidden>Draw a rectangle on the original, then press Confirm. SAM 2 cuts that box. YOLO is not called.</p>
+  </section>
+</main>
+<script>
+const API = "http://127.0.0.1:8000";
+const query = new URLSearchParams(location.search);
+const clean = document.getElementById("clean");
+const photo = document.getElementById("photo");
+const pad = document.getElementById("pad");
+const bar = document.getElementById("bar");
+const state = document.getElementById("state");
+const facts = document.getElementById("facts");
+const manualNote = document.getElementById("manual");
+const confirm = document.getElementById("confirm");
+let drawn = null;
+let start = null;
+let busy = false;
+
+function objectColor(name) {
+  if (name === "camouflaged_target") return "#d6aa30";
+  if (name === "camouflaged_vehicle") return "#2e96d6";
+  return "#2ea860";
+}
+
+function fit() {
+  pad.width = clean.clientWidth;
+  pad.height = clean.clientHeight;
+}
+clean.onload = fit;
+window.onresize = fit;
+
+if (query.get("example")) document.getElementById("title").textContent = query.get("example");
+
+function imageBlob() {
+  return fetch(clean.src).then(response => response.blob());
+}
+
+function show(report) {
+  bar.hidden = true;
+  state.textContent = "";
+  if (!report.objects && report.detail) {
+    state.textContent = typeof report.detail === "string" ? report.detail : "The detector did not answer";
+    return;
+  }
+  const ctx = photo.getContext("2d");
+  photo.width = clean.naturalWidth;
+  photo.height = clean.naturalHeight;
+  ctx.drawImage(clean, 0, 0);
+  (report.objects || []).forEach(obj => {
+    const [x1, y1, x2, y2] = obj.bbox_xyxy;
+    ctx.fillStyle = "rgba(255, 176, 168, 0.45)";
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+  });
+  (report.objects || []).forEach(obj => {
+    const polygon = obj.mask_polygon || [];
+    if (polygon.length < 3) return;
+    ctx.beginPath();
+    polygon.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point[0], point[1]);
+      else ctx.lineTo(point[0], point[1]);
+    });
+    ctx.closePath();
+    ctx.fillStyle = objectColor(obj.class);
+    ctx.globalAlpha = 0.4;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = objectColor(obj.class);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#dc3030";
+  ctx.font = "16px Segoe UI, sans-serif";
+  ctx.fillStyle = "#b41818";
+  (report.objects || []).forEach(obj => {
+    const [x1, y1, x2, y2] = obj.bbox_xyxy;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = obj.confidence == null ? obj.class : obj.class + " " + Number(obj.confidence).toFixed(2);
+    ctx.fillText(label, x1 + 4, y1 < 36 ? y1 + 18 : y1 - 8);
+  });
+  const rows = (report.objects || []).map(obj => {
+    const score = obj.confidence == null ? "" : " " + Number(obj.confidence).toFixed(2);
+    const mask = obj.sam_score == null ? "" : " · mask " + Number(obj.sam_score).toFixed(2);
+    return "<li>" + obj.class + score + mask + "</li>";
+  }).join("");
+  const note = report.note ? "<p class='count'>" + report.note + "</p>" : "";
+  facts.innerHTML = "<p class='decision'>" + report.decision + "</p><p class='count'>"
+    + report.count + " object(s)</p><ul class='facts'>" + rows + "</ul>" + note;
+}
+
+function setBusy(on) {
+  busy = on;
+  pad.style.pointerEvents = on ? "none" : "";
+  confirm.disabled = on || !drawn;
+}
+
+async function run(url, body) {
+  setBusy(true);
+  bar.hidden = false;
+  state.textContent = "Working";
+  try {
+    const response = await fetch(url, { method: "POST", body });
+    show(await response.json());
+  } catch (error) {
+    state.textContent = "The detector did not answer";
+  } finally {
+    bar.hidden = true;
+    setBusy(false);
+  }
+}
+
+async function analyze() {
+  const blob = await imageBlob();
+  const body = new FormData();
+  body.append("file", blob, "frame.jpg");
+  const conf = query.get("conf") || "0.25";
+  await run(API + "/analyze?conf=" + encodeURIComponent(conf), body);
+}
+
+async function segment(x1, y1, x2, y2) {
+  const blob = await imageBlob();
+  const body = new FormData();
+  body.append("file", blob, "frame.jpg");
+  body.append("x1", x1);
+  body.append("y1", y1);
+  body.append("x2", x2);
+  body.append("y2", y2);
+  await run(API + "/segment", body);
+}
+
+clean.onload = () => {
+  fit();
+  if (query.get("x1")) segment(query.get("x1"), query.get("y1"), query.get("x2"), query.get("y2"));
+  else analyze();
+};
+clean.src = query.get("example")
+  ? "/examples/" + query.get("example")
+  : "/held/" + query.get("token");
+
+document.getElementById("manual-toggle").onclick = () => {
+  if (busy) return;
+  pad.hidden = !pad.hidden;
+  manualNote.hidden = pad.hidden;
+  confirm.hidden = pad.hidden;
+  if (!pad.hidden) fit();
+  setBusy(false);
+};
+manualNote.hidden = true;
+pad.hidden = true;
+confirm.hidden = true;
+confirm.disabled = true;
+
+function imagePoint(event) {
+  const rect = pad.getBoundingClientRect();
+  return [
+    Math.round((event.clientX - rect.left) * clean.naturalWidth / rect.width),
+    Math.round((event.clientY - rect.top) * clean.naturalHeight / rect.height)
+  ];
+}
+pad.onmousedown = event => { if (busy) return; start = imagePoint(event); };
+pad.onmousemove = event => {
+  if (busy || !start) return;
+  const end = imagePoint(event);
+  const ctx = pad.getContext("2d");
+  ctx.clearRect(0, 0, pad.width, pad.height);
+  const rect = pad.getBoundingClientRect();
+  const sx = start[0] * rect.width / clean.naturalWidth;
+  const sy = start[1] * rect.height / clean.naturalHeight;
+  const ex = end[0] * rect.width / clean.naturalWidth;
+  const ey = end[1] * rect.height / clean.naturalHeight;
+  ctx.strokeStyle = "#dc3030";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(sx, sy, ex - sx, ey - sy);
+};
+pad.onmouseup = event => {
+  if (busy || !start) return;
+  const end = imagePoint(event);
+  drawn = [start[0], start[1], end[0], end[1]];
+  start = null;
+  confirm.disabled = false;
+};
+confirm.onclick = () => {
+  if (busy || !drawn) return;
+  segment(drawn[0], drawn[1], drawn[2], drawn[3]);
+};
+</script>
+</body>
+</html>

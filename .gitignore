@@ -36,3 +36,10 @@ npm-debug.log*
 # OS-generated files
 .DS_Store
 Thumbs.db
+
+# Python and local weights
+__pycache__/
+*.py[cod]
+*.pt
+!api/weights/yolo26s_5k.pt
+!api/weights/sam2.1_s.pt
